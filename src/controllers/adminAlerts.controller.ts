@@ -3,6 +3,8 @@ import { pool } from '../config/db';
 import { AuthRequest } from '../middlewares/security.middleware';
 import { canAccessModule, getGrantedPermissions } from '../middlewares/permission.middleware';
 import { ALERT_MODULES } from '../utils/adminAlerts';
+import { generate16CharId } from '../utils/formatId';
+import { logAudit } from '../utils/auditLogger';
 
 // The alert modules this admin may see
 const visibleModules = async (req: AuthRequest): Promise<string[]> => {
@@ -117,5 +119,135 @@ export const markAllAdminAlertsRead = async (req: AuthRequest, res: Response): P
   } catch (error) {
     console.error('Mark all admin alerts read error:', error);
     res.status(500).json({ error: 'تعذر تحديث التنبيهات' });
+  }
+};
+
+/* ───────────── Email preferences of the platform alerts ───────────── */
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Only modules from the known list survive, in a stable order
+const cleanModules = (value: unknown, allowed: string[]): string[] =>
+  Array.isArray(value) ? allowed.filter((m) => value.includes(m)) : [];
+
+/** The signed-in admin's alert email choices, limited to the modules they can see */
+export const getMyAlertPrefs = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const modules = await visibleModules(req);
+    const [pref, me] = await Promise.all([
+      pool.query('SELECT email_enabled, email_modules FROM admin_alert_prefs WHERE admin_id = $1', [String(req.user!.id)]),
+      pool.query('SELECT email FROM users WHERE id = $1', [String(req.user!.id)]),
+    ]);
+    const row = pref.rows[0];
+    res.json({
+      success: true,
+      data: {
+        email: me.rows[0]?.email || null,
+        available_modules: modules,
+        email_enabled: row ? row.email_enabled : true,
+        // No saved choice = every module the admin can see
+        email_modules: row && Array.isArray(row.email_modules) ? row.email_modules.filter((m: string) => modules.includes(m)) : modules,
+      },
+    });
+  } catch (error) {
+    console.error('Get alert prefs error:', error);
+    res.status(500).json({ error: 'تعذر جلب تفضيلات التنبيهات' });
+  }
+};
+
+export const updateMyAlertPrefs = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const modules = await visibleModules(req);
+    const emailEnabled = req.body?.email_enabled !== false;
+    const chosen = cleanModules(req.body?.email_modules, modules);
+    await pool.query(
+      `INSERT INTO admin_alert_prefs (admin_id, email_enabled, email_modules, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (admin_id) DO UPDATE SET email_enabled = EXCLUDED.email_enabled, email_modules = EXCLUDED.email_modules, updated_at = NOW()`,
+      [String(req.user!.id), emailEnabled, chosen]
+    );
+    res.json({ success: true, data: { email_enabled: emailEnabled, email_modules: chosen } });
+  } catch (error) {
+    console.error('Update alert prefs error:', error);
+    res.status(500).json({ error: 'تعذر حفظ تفضيلات التنبيهات' });
+  }
+};
+
+const requireOwner = (req: AuthRequest, res: Response): boolean => {
+  if (req.user?.role === 'super_admin') return true;
+  res.status(403).json({ error: 'هذا الإعداد متاح لمالك المنصة (المشرف العام) فقط' });
+  return false;
+};
+
+/** Extra addresses that receive the platform alerts by email (owner only) */
+export const listAlertRecipients = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!requireOwner(req, res)) return;
+  try {
+    const result = await pool.query(
+      'SELECT id, email, label, modules, enabled, created_by, created_at FROM admin_alert_extra_recipients ORDER BY created_at ASC'
+    );
+    res.json({ success: true, data: result.rows.map((r: any) => ({ ...r, modules: r.modules || [] })), modules: ALERT_MODULES });
+  } catch (error) {
+    console.error('List alert recipients error:', error);
+    res.status(500).json({ error: 'تعذر جلب عناوين الاستقبال' });
+  }
+};
+
+const MAX_EXTRA_RECIPIENTS = 20;
+
+/** Replaces the whole list in one save */
+export const saveAlertRecipients = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!requireOwner(req, res)) return;
+  const list = Array.isArray(req.body?.recipients) ? req.body.recipients : null;
+  if (!list) {
+    res.status(400).json({ error: 'قائمة العناوين غير صالحة' });
+    return;
+  }
+  if (list.length > MAX_EXTRA_RECIPIENTS) {
+    res.status(400).json({ error: `الحد الأقصى ${MAX_EXTRA_RECIPIENTS} عنواناً` });
+    return;
+  }
+  const seen = new Set<string>();
+  const clean: Array<{ email: string; label: string | null; modules: string[]; enabled: boolean }> = [];
+  for (const item of list) {
+    const email = typeof item?.email === 'string' ? item.email.trim().toLowerCase() : '';
+    if (!EMAIL_RE.test(email) || email.length > 255) {
+      res.status(400).json({ error: `البريد "${email || '(فارغ)'}" غير صالح` });
+      return;
+    }
+    if (seen.has(email)) {
+      res.status(400).json({ error: `البريد "${email}" مكرر` });
+      return;
+    }
+    seen.add(email);
+    const label = typeof item?.label === 'string' && item.label.trim() ? item.label.trim().slice(0, 100) : null;
+    clean.push({ email, label, modules: cleanModules(item?.modules, ALERT_MODULES), enabled: item?.enabled !== false });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM admin_alert_extra_recipients');
+    for (const r of clean) {
+      await client.query(
+        `INSERT INTO admin_alert_extra_recipients (id, email, label, modules, enabled, created_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [generate16CharId(), r.email, r.label, r.modules, r.enabled, req.user?.email || null]
+      );
+    }
+    await client.query('COMMIT');
+    await logAudit(
+      req.user?.email || 'admin',
+      'عناوين استقبال التنبيهات',
+      `تم تحديث عناوين البريد الإضافية لاستقبال تنبيهات المنصة (${clean.length} عنوان)`,
+      req.ip,
+      req.user?.email || 'المسؤول'
+    );
+    res.json({ success: true, data: clean });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Save alert recipients error:', error);
+    res.status(500).json({ error: 'تعذر حفظ عناوين الاستقبال' });
+  } finally {
+    client.release();
   }
 };

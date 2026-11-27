@@ -1424,6 +1424,7 @@ const ALLOWED_SETTING_KEYS = new Set([
   'about_us_content', 'terms_content', 'support_whatsapp_hours', 'support_email_note',
   'profile_required_fields', 'profile_completion_enforced', 'auth_require_email_verification', 'auth_password_min_length',
   'email_templates', 'shipping_mode', 'unified_shipping_fee',
+  'notify_email_customers', 'notify_email_companies', 'notify_email_admins', 'notify_push_admins',
 ]);
 
 // [min, max] for settings that must be numbers

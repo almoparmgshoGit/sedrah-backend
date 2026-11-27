@@ -2,6 +2,8 @@ import { pool } from '../config/db';
 import { io } from '../server';
 import { generate16CharId } from './formatId';
 import { canAccessModule, getGrantedPermissions } from '../middlewares/permission.middleware';
+import { sendPushToUsers } from './pushNotification';
+import { adminPushEnabled, queueNotificationEmail } from './notificationEmail';
 
 /*
  * Alerts tell the admins what happened on the platform and what waits for them (a new receipt to review,
@@ -41,6 +43,44 @@ const recipientsFor = async (module: AlertModule): Promise<string[]> => {
   return allowed;
 };
 
+/** Push and email copies of a new alert, to the same admins who see it in the panel */
+const notifyAdminsOutsidePanel = async (module: AlertModule, alert: any) => {
+  try {
+    const ids = await recipientsFor(module);
+    const title = String(alert.title || 'تنبيه جديد');
+    const body = String(alert.body || '');
+    if (ids.length > 0 && (await adminPushEnabled())) {
+      await sendPushToUsers(ids, title, body || title, { type: 'admin_alert', alertId: alert.id, module, link: alert.link || null });
+    }
+
+    // Each admin's own choice from their profile; no saved choice = every module they can see
+    if (ids.length > 0) {
+      const prefs = await pool.query(
+        'SELECT admin_id, email_enabled, email_modules FROM admin_alert_prefs WHERE admin_id = ANY($1::varchar[])',
+        [ids]
+      );
+      const byAdmin = new Map(prefs.rows.map((row: any) => [String(row.admin_id), row]));
+      for (const userId of ids) {
+        const pref: any = byAdmin.get(userId);
+        if (pref && (!pref.email_enabled || (Array.isArray(pref.email_modules) && !pref.email_modules.includes(module)))) continue;
+        void queueNotificationEmail({ userId, title, message: body, category: module, audience: 'admin' });
+      }
+    }
+
+    // Addresses the owner added; empty modules = every operation
+    const extras = await pool.query(
+      `SELECT email, label FROM admin_alert_extra_recipients
+       WHERE enabled = TRUE AND (modules IS NULL OR cardinality(modules) = 0 OR $1 = ANY(modules))`,
+      [module]
+    );
+    for (const row of extras.rows) {
+      void queueNotificationEmail({ email: row.email, name: row.label || 'فريق المنصة', title, message: body, category: module, audience: 'admin' });
+    }
+  } catch (err) {
+    console.error('Admin alert push/email error:', err);
+  }
+};
+
 const emitTo = async (module: AlertModule, event: string, payload: any) => {
   if (!io) return;
   const ids = await recipientsFor(module);
@@ -69,7 +109,9 @@ export const createAdminAlert = async (input: AdminAlertInput): Promise<void> =>
       if (alert) await pool.query('DELETE FROM admin_alert_reads WHERE alert_id = $1', [alert.id]);
     }
 
+    let isNew = false;
     if (!alert) {
+      isNew = true;
       const created = await pool.query(
         `INSERT INTO admin_alerts (id, type, module, title, body, entity_type, entity_id, link, requires_action)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
@@ -83,6 +125,8 @@ export const createAdminAlert = async (input: AdminAlertInput): Promise<void> =>
     }
 
     await emitTo(input.module, 'admin_alert', { ...alert, is_read: false });
+    // Follow-ups merged into an open alert (e.g. more replies on one ticket) stay in the panel only
+    if (isNew) void notifyAdminsOutsidePanel(input.module, alert);
   } catch (err) {
     console.error('Admin alert error:', err);
   }

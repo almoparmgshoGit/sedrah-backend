@@ -5,6 +5,8 @@ import { generate16CharId } from '../utils/formatId';
 import { logAudit } from '../utils/auditLogger';
 import { sendPushToUsers, sendPushToAllTokens } from '../utils/pushNotification';
 import { companyTeamUserIds } from '../utils/companyAccess';
+import { queueNotificationEmail } from '../utils/notificationEmail';
+import { getSmtpSettings } from '../utils/mailer';
 
 // The company app asks with ?audience=company; the customer app sends nothing
 const requestedAudience = (req: AuthRequest): 'customer' | 'company' =>
@@ -133,6 +135,8 @@ export const registerPushToken = async (req: AuthRequest, res: Response): Promis
 export const sendNotificationByAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { targetType, targetId, title, subtitle, category } = req.body;
+    // Opt-in per broadcast: also send the notification by email (in the background)
+    const sendEmail = req.body?.sendEmail === true;
 
     if (!title || !title.trim()) {
       res.status(400).json({ error: 'عنوان الإشعار مطلوب' });
@@ -215,10 +219,26 @@ export const sendNotificationByAdmin = async (req: AuthRequest, res: Response): 
       );
     }
 
+    let emailQueued = 0;
+    if (sendEmail) {
+      const smtp = await getSmtpSettings();
+      if (smtp.smtp_enabled === 'true') {
+        const recipients = await pool.query(
+          `SELECT id, email, name FROM users WHERE id = ANY($1::varchar[]) AND email IS NOT NULL AND email <> ''`,
+          [targetUserIds.map(String)]
+        );
+        const audience = targetType === 'all_companies' || targetType === 'specific_company' ? 'company' : 'customer';
+        for (const row of recipients.rows) {
+          void queueNotificationEmail({ userId: row.id, email: row.email, name: row.name, title: notifTitle, message: notifSub, category: notifCat, audience, force: true });
+          emailQueued++;
+        }
+      }
+    }
+
     await logAudit(
       req.user?.email || 'admin@sdra.com',
       'إرسال إشعارات المنصة',
-      `تم إرسال إشعار بعنوان "${notifTitle}" (الفئة: ${notifCat}) إلى (${targetUserIds.length}) مستهدف — Push: ${pushResult.sent} نجح، ${pushResult.failed} فشل`,
+      `تم إرسال إشعار بعنوان "${notifTitle}" (الفئة: ${notifCat}) إلى (${targetUserIds.length}) مستهدف — Push: ${pushResult.sent} نجح، ${pushResult.failed} فشل${sendEmail ? ` — بريد: ${emailQueued} في قائمة الإرسال` : ''}`,
       req.ip,
       req.user?.email || 'المسؤول',
       null,
@@ -237,7 +257,8 @@ export const sendNotificationByAdmin = async (req: AuthRequest, res: Response): 
 
     res.status(201).json({
       success: true,
-      message: `تم إرسال الإشعار إلى (${targetUserIds.length}) مستهدفين — Push: ${pushResult.sent} وصل`,
+      message: `تم إرسال الإشعار إلى (${targetUserIds.length}) مستهدفين — Push: ${pushResult.sent} وصل${sendEmail ? ` — بريد: ${emailQueued} قيد الإرسال` : ''}`,
+      emailQueued,
       sentCount: targetUserIds.length,
       pushSent: pushResult.sent,
       pushFailed: pushResult.failed,

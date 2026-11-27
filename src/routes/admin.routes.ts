@@ -58,7 +58,7 @@ import { updatePackageByAdmin, deletePackageByAdmin, updatePackageStatusByAdmin 
 import { sendNotificationByAdmin, getAllAdminNotifications, getPushTokenStats, deleteNotification } from '../controllers/notifications.controller';
 import { authenticate, authorize, idempotencyMiddleware } from '../middlewares/security.middleware';
 import { requireModulePermission } from '../middlewares/permission.middleware';
-import { listAdminAlerts, getAdminAlertsSummary, markAdminAlertRead, markAllAdminAlertsRead } from '../controllers/adminAlerts.controller';
+import { listAdminAlerts, getAdminAlertsSummary, markAdminAlertRead, markAllAdminAlertsRead, getMyAlertPrefs, updateMyAlertPrefs, listAlertRecipients, saveAlertRecipients } from '../controllers/adminAlerts.controller';
 
 const router = Router();
 
@@ -70,6 +70,11 @@ router.get('/alerts', listAdminAlerts);
 router.get('/alerts/summary', getAdminAlertsSummary);
 router.patch('/alerts/read-all', markAllAdminAlertsRead);
 router.patch('/alerts/:id/read', markAdminAlertRead);
+// Each admin's own email choices; the extra recipient addresses are owner (super admin) only
+router.get('/alert-prefs', getMyAlertPrefs);
+router.put('/alert-prefs', idempotencyMiddleware, updateMyAlertPrefs);
+router.get('/alert-recipients', listAlertRecipients);
+router.put('/alert-recipients', idempotencyMiddleware, saveAlertRecipients);
 
 router.get('/users-lookup', requireModulePermission('admins'), lookupUserByEmail);
 router.get('/users', requireModulePermission('users'), getAllUsers);

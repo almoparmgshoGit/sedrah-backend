@@ -1302,6 +1302,23 @@ export const initDB = async () => {
         read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (alert_id, admin_id)
       );
+      -- Each admin chooses which of their alert modules also reach them by email (no row = all of them)
+      CREATE TABLE IF NOT EXISTS admin_alert_prefs (
+        admin_id VARCHAR(16) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        email_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        email_modules TEXT[],
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+      -- Extra addresses the owner (super admin) adds to receive the platform alerts by email
+      CREATE TABLE IF NOT EXISTS admin_alert_extra_recipients (
+        id VARCHAR(16) PRIMARY KEY,
+        email VARCHAR(255) NOT NULL UNIQUE,
+        label VARCHAR(100),
+        modules TEXT[],
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        created_by VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
     `);
 
     console.log('✅ Database tables initialized successfully with 16-character secure alphanumeric IDs.');

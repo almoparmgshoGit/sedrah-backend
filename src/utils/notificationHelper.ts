@@ -1,6 +1,7 @@
 import { pool } from '../config/db';
 import { sendPushToUsers } from './pushNotification';
 import { generate16CharId } from './formatId';
+import { queueNotificationEmail } from './notificationEmail';
 
 export interface NotificationPayload {
   userId: string;
@@ -116,6 +117,15 @@ export async function createAndSendNotification(opts: NotificationPayload): Prom
       // The push goes to the same app that lists the notification
       opts.audience || 'customer'
     );
+
+    // 3. نسخة بالبريد الإلكتروني (في الخلفية، حسب إعدادات المنصة)
+    void queueNotificationEmail({
+      userId: opts.userId,
+      title: finalTitle,
+      message: finalSubtitle,
+      category: finalCategory,
+      audience: opts.audience === 'company' ? 'company' : 'customer',
+    });
 
     console.log(`📲 Notification & Push sent to user ${opts.userId}: "${finalTitle}"`);
   } catch (error) {

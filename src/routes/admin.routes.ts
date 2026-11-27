@@ -58,6 +58,7 @@ import { updatePackageByAdmin, deletePackageByAdmin, updatePackageStatusByAdmin 
 import { sendNotificationByAdmin, getAllAdminNotifications, getPushTokenStats, deleteNotification } from '../controllers/notifications.controller';
 import { authenticate, authorize, idempotencyMiddleware } from '../middlewares/security.middleware';
 import { requireModulePermission } from '../middlewares/permission.middleware';
+import { deleteBookingByAdmin, deleteStoreOrderByAdmin, deleteCompanyByAdmin, deleteCityByAdmin, deleteCompanyRequestByAdmin, deleteAuditLogByAdmin } from '../controllers/adminDeletes.controller';
 import { listAdminAlerts, getAdminAlertsSummary, markAdminAlertRead, markAllAdminAlertsRead, getMyAlertPrefs, updateMyAlertPrefs, listAlertRecipients, saveAlertRecipients } from '../controllers/adminAlerts.controller';
 
 const router = Router();
@@ -93,9 +94,12 @@ router.get('/receipts/:id', requireModulePermission('receipts'), getReceipt);
 router.patch('/receipts/:id/review', idempotencyMiddleware, requireModulePermission('receipts'), reviewReceipt);
 router.patch('/bookings/:id/stages/:stageId', idempotencyMiddleware, requireModulePermission('bookings'), updateTripStageByAdmin);
 router.get('/bookings/:id/stages', requireModulePermission('bookings'), getBookingStagesByAdmin);
+router.delete('/bookings/:id', idempotencyMiddleware, requireModulePermission('bookings'), deleteBookingByAdmin);
 
 router.get('/company-requests', requireModulePermission('companies'), getCompanyRequests);
 router.patch('/company-requests/:id/status', idempotencyMiddleware, requireModulePermission('companies'), updateCompanyRequestStatus);
+router.delete('/company-requests/:id', idempotencyMiddleware, requireModulePermission('companies'), deleteCompanyRequestByAdmin);
+router.delete('/companies/:id', idempotencyMiddleware, requireModulePermission('companies'), deleteCompanyByAdmin);
 
 router.get('/companies', requireModulePermission('companies'), getAllCompanies);
 router.post('/companies', idempotencyMiddleware, requireModulePermission('companies'), createCompanyFull);
@@ -112,6 +116,7 @@ router.patch('/packages/:id/status', idempotencyMiddleware, requireModulePermiss
 
 router.get('/cities', getAllCities);
 router.put('/cities/:id', idempotencyMiddleware, requireModulePermission('companies'), updateCity);
+router.delete('/cities/:id', idempotencyMiddleware, requireModulePermission('companies'), deleteCityByAdmin);
 router.get('/cities/:id/companies', requireModulePermission('companies'), getCityCompanies);
 router.post('/cities/:id/link-company', idempotencyMiddleware, requireModulePermission('companies'), linkCompanyToCity);
 
@@ -132,6 +137,7 @@ router.delete('/notification-templates/:id', idempotencyMiddleware, requireModul
 router.post('/notification-templates/reset', idempotencyMiddleware, requireModulePermission('notifications'), resetNotificationTemplates);
 
 router.get('/audit-logs', requireModulePermission('audit_logs'), getAuditLogs);
+router.delete('/audit-logs/:id', idempotencyMiddleware, requireModulePermission('audit_logs'), deleteAuditLogByAdmin);
 router.get('/earnings', requireModulePermission('settings'), getPlatformEarnings);
 router.get('/earnings/companies/:id', requireModulePermission('settings'), getCompanyStatement);
 router.post('/earnings/companies/:id/settle', idempotencyMiddleware, requireModulePermission('settings'), settleCompanyCommission);
@@ -158,5 +164,6 @@ router.delete('/store/banners/:id', idempotencyMiddleware, requireModulePermissi
 
 router.get('/store/orders', requireModulePermission('store'), adminGetOrders);
 router.patch('/store/orders/:id/status', idempotencyMiddleware, requireModulePermission('store'), adminUpdateOrderStatus);
+router.delete('/store/orders/:id', idempotencyMiddleware, requireModulePermission('store'), deleteStoreOrderByAdmin);
 
 export default router;

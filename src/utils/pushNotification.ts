@@ -56,6 +56,8 @@ async function sendPushToTokensList(
           sent++;
         } else {
           failed++;
+          // e.g. InvalidCredentials = the app's EAS project has no FCM/APNs key uploaded
+          console.warn(`❌ رفض Expo الإشعار (${ticket.details?.error || 'unknown'}): ${ticket.message}`);
           if (ticket.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
             const invalidToken = (chunk[i] as any).to;
             await pool.query(

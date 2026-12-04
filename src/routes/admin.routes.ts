@@ -58,6 +58,7 @@ import { updatePackageByAdmin, deletePackageByAdmin, updatePackageStatusByAdmin 
 import { sendNotificationByAdmin, getAllAdminNotifications, getPushTokenStats, deleteNotification } from '../controllers/notifications.controller';
 import { authenticate, authorize, idempotencyMiddleware } from '../middlewares/security.middleware';
 import { requireModulePermission } from '../middlewares/permission.middleware';
+import { adminSearchStoreCustomers, adminCreateStoreOrder, adminUpdateStoreOrder } from '../controllers/adminStoreOrders.controller';
 import { deleteBookingByAdmin, deleteStoreOrderByAdmin, deleteCompanyByAdmin, deleteCityByAdmin, deleteCompanyRequestByAdmin, deleteAuditLogByAdmin } from '../controllers/adminDeletes.controller';
 import { listAdminAlerts, getAdminAlertsSummary, markAdminAlertRead, markAllAdminAlertsRead, getMyAlertPrefs, updateMyAlertPrefs, listAlertRecipients, saveAlertRecipients } from '../controllers/adminAlerts.controller';
 
@@ -163,6 +164,9 @@ router.put('/store/banners/:id', idempotencyMiddleware, requireModulePermission(
 router.delete('/store/banners/:id', idempotencyMiddleware, requireModulePermission('store'), adminDeleteBanner);
 
 router.get('/store/orders', requireModulePermission('store'), adminGetOrders);
+router.post('/store/orders', idempotencyMiddleware, requireModulePermission('store'), adminCreateStoreOrder);
+router.put('/store/orders/:id', idempotencyMiddleware, requireModulePermission('store'), adminUpdateStoreOrder);
+router.get('/store/customers', requireModulePermission('store'), adminSearchStoreCustomers);
 router.patch('/store/orders/:id/status', idempotencyMiddleware, requireModulePermission('store'), adminUpdateOrderStatus);
 router.delete('/store/orders/:id', idempotencyMiddleware, requireModulePermission('store'), deleteStoreOrderByAdmin);
 

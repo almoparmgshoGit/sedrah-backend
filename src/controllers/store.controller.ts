@@ -1,56 +1,18 @@
 import { Request, Response } from 'express';
-import crypto from 'crypto';
 import { pool } from '../config/db';
 import { generate16CharId } from '../utils/formatId';
 import { createAndSendNotification } from '../utils/notificationHelper';
 import { createAdminAlert } from '../utils/adminAlerts';
 import { applyVariantStockChange, parseProductRow } from '../utils/productStock';
-
-const MAX_ORDER_LINES = 50;
-const MAX_ITEM_QUANTITY = 100;
-
-// Mirrors the fee published by getGovernorates, so the charged amount never comes from the client
-const calculateShippingFee = async (client: any, governorateId: unknown): Promise<number> => {
-  const settingsRes = await client.query("SELECT key, value FROM settings WHERE key IN ('shipping_mode', 'unified_shipping_fee')");
-  const settings: Record<string, string> = {};
-  for (const row of settingsRes.rows) settings[row.key] = row.value;
-
-  if ((settings['shipping_mode'] || 'unified') === 'unified') {
-    return parseFloat(settings['unified_shipping_fee'] ?? '50') || 0;
-  }
-
-  const govRes = governorateId
-    ? await client.query('SELECT shipping_fee FROM governorates WHERE id = $1', [String(governorateId)])
-    : { rows: [] };
-  const fee = govRes.rows[0]?.shipping_fee;
-  return fee !== null && fee !== undefined ? parseFloat(fee) : 50;
-};
-
-function generateOrderNumber(): string {
-  return `ORD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-}
-
-const parseJsonArray = (value: any): any[] => {
-  if (Array.isArray(value)) return value;
-  if (typeof value !== 'string' || !value.trim()) return [];
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-};
-
-// Same rule as the product screen: a color with its own price overrides the product price
-const resolveItemPrice = (product: any, color: unknown): number => {
-  const colorName = typeof color === 'object' && color !== null ? (color as any).name : color;
-  if (colorName) {
-    const match = parseJsonArray(product.colors).find((c: any) => (typeof c === 'object' && c !== null ? c.name : c) === colorName);
-    const colorPrice = match && typeof match === 'object' ? Number(match.price) : 0;
-    if (colorPrice > 0) return colorPrice;
-  }
-  return parseFloat(product.discount_price || product.price);
-};
+import {
+  calculateShippingFee,
+  generateOrderNumber,
+  resolveItemPrice,
+  stockErrorMessage,
+  validateCustomer,
+  validateOrderItems,
+  variantText,
+} from '../utils/storeOrders';
 
 export const getCategories = async (_req: Request, res: Response) => {
   try {
@@ -176,29 +138,9 @@ export const createOrder = async (req: any, res: Response) => {
       items,
     } = req.body;
 
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ success: false, message: 'السلة فارغة' });
-    }
-
-    if (items.length > MAX_ORDER_LINES) {
-      return res.status(400).json({ success: false, message: 'عدد المنتجات في الطلب كبير جداً' });
-    }
-
-    const hasInvalidQuantity = items.some((item: any) => {
-      const qty = item?.quantity === undefined ? 1 : Number(item.quantity);
-      return !Number.isInteger(qty) || qty < 1 || qty > MAX_ITEM_QUANTITY;
-    });
-    if (hasInvalidQuantity) {
-      return res.status(400).json({ success: false, message: 'كمية المنتج غير صالحة' });
-    }
-
-    if (!customer_name || !customer_phone || !customer_address
-      || typeof customer_name !== 'string' || typeof customer_phone !== 'string' || typeof customer_address !== 'string') {
-      return res.status(400).json({ success: false, message: 'يرجى إكمال بيانات العميل (الاسم، الهاتف، العنوان)' });
-    }
-    if (customer_name.length > 255 || customer_address.length > 1000 || (notes && String(notes).length > 2000)
-      || !/^\+?[0-9\s-]{7,20}$/.test(customer_phone.trim())) {
-      return res.status(400).json({ success: false, message: 'بيانات العميل غير صالحة، تأكد من رقم الهاتف والعنوان' });
+    const invalid = validateOrderItems(items) || validateCustomer(req.body);
+    if (invalid) {
+      return res.status(400).json({ success: false, message: invalid });
     }
 
     await client.query('BEGIN');
@@ -241,8 +183,8 @@ export const createOrder = async (req: any, res: Response) => {
 
       subtotal += itemTotal;
 
-      const sizeStr = typeof item.size === 'object' && item.size !== null ? (item.size.name || JSON.stringify(item.size)) : (item.size ? String(item.size) : null);
-      const colorStr = typeof item.color === 'object' && item.color !== null ? (item.color.name || JSON.stringify(item.color)) : (item.color ? String(item.color) : null);
+      const sizeStr = variantText(item.size);
+      const colorStr = variantText(item.color);
 
       preparedItems.push({
         product_id: prod.id,
@@ -258,12 +200,7 @@ export const createOrder = async (req: any, res: Response) => {
       const stockRes = await applyVariantStockChange(client, prod.id, colorStr, sizeStr, -qty);
       if (!stockRes || !stockRes.ok) {
         await client.query('ROLLBACK');
-        const variantLabel = [colorStr, sizeStr].filter(Boolean).join(' / ');
-        const message = stockRes && !stockRes.ok && stockRes.reason === 'unknown_variant'
-          ? `الاختيار "${variantLabel}" من "${prod.name}" لم يعد متوفراً`
-          : stockRes && !stockRes.ok && stockRes.available > 0
-          ? `المتوفر من "${prod.name}"${variantLabel ? ` (${variantLabel})` : ''} ${stockRes.available} قطعة فقط`
-          : `"${prod.name}"${variantLabel ? ` (${variantLabel})` : ''} نفدت الكمية`;
+        const message = stockErrorMessage(prod.name, colorStr, sizeStr, stockRes);
         return res.status(400).json({ success: false, message });
       }
     }

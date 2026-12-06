@@ -159,6 +159,23 @@ const resolveEditedCoupon = async (
   return wanted ? takeNewCoupon(client, wanted, subtotal, lines) : NO_COUPON;
 };
 
+/** A fixed discount amount typed by the admin; null when none was given */
+const readManualDiscount = (value: unknown, subtotal: number): number | null => {
+  if (value === undefined || value === null || value === '') return null;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) throw new OrderInputError('قيمة الخصم غير صالحة');
+  if (amount === 0) return null;
+  if (amount > subtotal) throw new OrderInputError('قيمة الخصم أكبر من قيمة المنتجات');
+  return Math.round(amount * 100) / 100;
+};
+
+// A discount is either a coupon code or a fixed amount, never both
+const checkSingleDiscount = (couponCode: unknown, manualDiscount: unknown) => {
+  const hasCode = couponCode !== undefined && couponCode !== null && String(couponCode).trim() !== '';
+  const hasAmount = manualDiscount !== undefined && manualDiscount !== null && manualDiscount !== '' && Number(manualDiscount) !== 0;
+  if (hasCode && hasAmount) throw new OrderInputError('اختر إما كود خصم أو مبلغ خصم ثابت، وليس الاثنين معاً');
+};
+
 const insertLines = async (client: any, orderId: string, lines: OrderLine[]) => {
   for (const item of lines) {
     await client.query(
@@ -203,7 +220,7 @@ export const adminSearchStoreCustomers = async (req: AuthRequest, res: Response)
 
 /** An order an admin places for a customer, as the customer would from the app */
 export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { user_id, customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code } = req.body || {};
+  const { user_id, customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code, manual_discount } = req.body || {};
   const invalid = validateOrderItems(items) || validateCustomer(req.body);
   if (invalid) {
     res.status(400).json({ error: invalid });
@@ -213,6 +230,7 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    checkSingleDiscount(coupon_code, manual_discount);
 
     let userId: string | null = null;
     if (user_id) {
@@ -225,7 +243,10 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
     const subtotal = lines.reduce((sum, l) => sum + l.total_price, 0);
     const shippingFee = await calculateShippingFee(client, governorate_id);
     const couponCode = coupon_code ? String(coupon_code).trim() : '';
-    const coupon = couponCode ? await takeNewCoupon(client, couponCode, subtotal, lines) : NO_COUPON;
+    const manual = readManualDiscount(manual_discount, subtotal);
+    const coupon = couponCode
+      ? await takeNewCoupon(client, couponCode, subtotal, lines)
+      : manual !== null ? { ...NO_COUPON, discount: manual } : NO_COUPON;
     const orderNumber = generateOrderNumber();
 
     const orderRes = await client.query(
@@ -249,7 +270,7 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
     await logAudit(
       actorEmail(req),
       'إنشاء طلب متجر',
-      `إنشاء الطلب #${orderNumber} للعميل ${order.customer_name} بإجمالي ${order.total}${coupon.couponCode ? ` (كوبون ${coupon.couponCode} بخصم ${coupon.discount})` : ''}`,
+      `إنشاء الطلب #${orderNumber} للعميل ${order.customer_name} بإجمالي ${order.total}${coupon.couponCode ? ` (كوبون ${coupon.couponCode} بخصم ${coupon.discount})` : coupon.discount > 0 ? ` (خصم ثابت ${coupon.discount})` : ''}`,
       req.ip,
       req.user?.email || 'المسؤول',
       null,
@@ -286,7 +307,7 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
 /** Customer details and lines of an order that has not shipped yet */
 export const adminUpdateStoreOrder = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
-  const { customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code } = req.body || {};
+  const { customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code, manual_discount } = req.body || {};
   const invalid = validateOrderItems(items) || validateCustomer(req.body);
   if (invalid) {
     res.status(400).json({ error: invalid });
@@ -296,6 +317,7 @@ export const adminUpdateStoreOrder = async (req: AuthRequest, res: Response): Pr
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    checkSingleDiscount(coupon_code, manual_discount);
     // Locked so a status change or another edit cannot interleave with this one
     const before = await client.query('SELECT * FROM store_orders WHERE id = $1 FOR UPDATE', [id]);
     const current = before.rows[0];
@@ -320,7 +342,19 @@ export const adminUpdateStoreOrder = async (req: AuthRequest, res: Response): Pr
     const shippingFee = String(nextGovernorate ?? '') === String(current.governorate_id ?? '')
       ? Number(current.shipping_fee) || 0
       : await calculateShippingFee(client, nextGovernorate);
-    const coupon = await resolveEditedCoupon(client, current, coupon_code, subtotal, lines);
+    // A fixed amount replaces any coupon (which gets its use back); left out, an order that had a fixed
+    // amount keeps it, never more than the new subtotal
+    const keepsManual = manual_discount === undefined && coupon_code === undefined && !current.coupon_id && Number(current.discount_amount) > 0;
+    const manual = keepsManual
+      ? Math.min(Number(current.discount_amount), subtotal)
+      : readManualDiscount(manual_discount, subtotal);
+    let coupon: OrderCoupon;
+    if (manual !== null) {
+      if (current.coupon_id) await releaseCoupon(client, current.coupon_id);
+      coupon = { ...NO_COUPON, discount: manual };
+    } else {
+      coupon = await resolveEditedCoupon(client, current, coupon_code, subtotal, lines);
+    }
 
     await client.query('DELETE FROM store_order_items WHERE order_id = $1', [id]);
     await insertLines(client, id, lines);

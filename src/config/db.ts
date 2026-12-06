@@ -908,6 +908,9 @@ export const initDB = async () => {
       ALTER TABLE store_products ADD COLUMN IF NOT EXISTS public_id VARCHAR(50);
       ALTER TABLE store_banners ADD COLUMN IF NOT EXISTS public_id VARCHAR(50);
       ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS public_id VARCHAR(50);
+      ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS coupon_id VARCHAR(16);
+      ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(50);
+      ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00;
     `);
 
     // Seed default store categories if empty

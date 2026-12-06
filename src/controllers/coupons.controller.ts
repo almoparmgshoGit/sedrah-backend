@@ -229,6 +229,91 @@ export const deleteCoupon = async (req: AuthRequest, res: Response): Promise<voi
   }
 };
 
+/** A coupon refused for an order; status is the HTTP status the refusal is sent with */
+export class CouponRejectedError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message);
+  }
+}
+
+const parseTargetIds = (value: unknown): string[] => {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value || '[]') : value || [];
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** The active coupon with this code, with whether it has expired or not started yet */
+export const findCouponByCode = async (client: Queryable, code: unknown) => {
+  const cleanCode = String(code ?? '').trim().toUpperCase();
+  if (!cleanCode) return null;
+  // The coupon stays valid through the whole of its end date
+  const couponRes = await client.query(
+    `SELECT *,
+       (end_date IS NOT NULL AND end_date::date < CURRENT_DATE) AS is_expired,
+       (start_date IS NOT NULL AND start_date > NOW()) AS not_started
+     FROM coupons WHERE code = $1 AND is_active = TRUE`,
+    [cleanCode]
+  );
+  return couponRes.rows[0] || null;
+};
+
+/**
+ * The discount a coupon gives on an amount, or a CouponRejectedError saying why it does not apply.
+ * keepAvailability skips the dates and the usage limit: for a coupon an order already holds and has counted.
+ */
+export const computeCouponDiscount = (
+  coupon: any,
+  opts: { type: string; amount: number; targetIds?: unknown[]; keepAvailability?: boolean }
+): number => {
+  if (coupon.type !== opts.type) {
+    throw new CouponRejectedError(
+      coupon.type === 'product'
+        ? 'هذا الكوبون خاص بمنتجات المتجر فقط ولا يمكن تطبيقه على الحجوزات'
+        : 'هذا الكوبون خاص بالحجوزات فقط ولا يمكن تطبيقه على متجر المنتجات'
+    );
+  }
+
+  if (!opts.keepAvailability) {
+    if (coupon.is_expired) throw new CouponRejectedError('عذراً، هذا الكوبون منتهي الصلاحية');
+    if (coupon.not_started) throw new CouponRejectedError('عذراً، هذا الكوبون لم يبدأ بعد');
+    if (coupon.usage_limit !== null && coupon.usage_limit !== undefined && Number(coupon.used_count || 0) >= Number(coupon.usage_limit)) {
+      throw new CouponRejectedError('عذراً، لقد استنفد هذا الكوبون الحد الأقصى للاستخدام');
+    }
+  }
+
+  const orderAmount = Number(opts.amount);
+  if (!Number.isFinite(orderAmount) || orderAmount < 0) throw new CouponRejectedError('المبلغ غير صالح');
+  if (coupon.min_order_amount && orderAmount < parseFloat(coupon.min_order_amount)) {
+    throw new CouponRejectedError(`الحد الأدنى لتطبيق هذا الكوبون هو ${coupon.min_order_amount} ر.س`);
+  }
+
+  const couponTargets = parseTargetIds(coupon.target_ids);
+  if (couponTargets.length > 0 && Array.isArray(opts.targetIds)) {
+    const hasMatch = opts.targetIds.some((id) => couponTargets.includes(String(id)));
+    if (!hasMatch) throw new CouponRejectedError('هذا الكوبون لا ينطبق على المنتجات أو الباقات المحددة');
+  }
+
+  let discountAmount = 0;
+  if (coupon.discount_type === 'percentage') {
+    discountAmount = (orderAmount * parseFloat(coupon.discount_value)) / 100;
+    if (coupon.max_discount_amount && discountAmount > parseFloat(coupon.max_discount_amount)) {
+      discountAmount = parseFloat(coupon.max_discount_amount);
+    }
+  } else {
+    discountAmount = parseFloat(coupon.discount_value);
+  }
+  if (discountAmount > orderAmount) discountAmount = orderAmount;
+  return Math.round(discountAmount * 100) / 100;
+};
+
+/** Gives back one use of a coupon, e.g. when an order drops it */
+export const releaseCoupon = async (client: Queryable, couponId: string): Promise<void> => {
+  await client.query('UPDATE coupons SET used_count = GREATEST(COALESCE(used_count, 0) - 1, 0) WHERE id = $1', [couponId]);
+};
+
 export const validateCoupon = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { code, type, amount, target_ids } = req.body;
@@ -238,84 +323,14 @@ export const validateCoupon = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    const cleanCode = String(code).trim().toUpperCase();
-    // The coupon stays valid through the whole of its end date
-    const couponRes = await pool.query(
-      `SELECT *,
-         (end_date IS NOT NULL AND end_date::date < CURRENT_DATE) AS is_expired,
-         (start_date IS NOT NULL AND start_date > NOW()) AS not_started
-       FROM coupons WHERE code = $1 AND is_active = TRUE`,
-      [cleanCode]
-    );
-
-    if (couponRes.rows.length === 0) {
+    const coupon = await findCouponByCode(pool, code);
+    if (!coupon) {
       res.status(404).json({ success: false, error: 'كوبون الخصم غير صالح أو منتهي الصلاحية' });
       return;
     }
 
-    const coupon = couponRes.rows[0];
-
-    if (coupon.type !== type) {
-      res.status(400).json({
-        success: false,
-        error: coupon.type === 'product' ? 'هذا الكوبون خاص بمنتجات المتجر فقط ولا يمكن تطبيقه على الحجوزات' : 'هذا الكوبون خاص بالحجوزات فقط ولا يمكن تطبيقه على متجر المنتجات'
-      });
-      return;
-    }
-
-    if (coupon.is_expired) {
-      res.status(400).json({ success: false, error: 'عذراً، هذا الكوبون منتهي الصلاحية' });
-      return;
-    }
-    if (coupon.not_started) {
-      res.status(400).json({ success: false, error: 'عذراً، هذا الكوبون لم يبدأ بعد' });
-      return;
-    }
-
-    if (coupon.usage_limit !== null && coupon.usage_limit !== undefined && Number(coupon.used_count || 0) >= Number(coupon.usage_limit)) {
-      res.status(400).json({ success: false, error: 'عذراً، لقد استنفد هذا الكوبون الحد الأقصى للاستخدام' });
-      return;
-    }
-
     const orderAmount = Number(amount);
-    if (!Number.isFinite(orderAmount) || orderAmount < 0) {
-      res.status(400).json({ success: false, error: 'المبلغ غير صالح' });
-      return;
-    }
-    if (coupon.min_order_amount && orderAmount < parseFloat(coupon.min_order_amount)) {
-      res.status(400).json({ success: false, error: `الحد الأدنى لتطبيق هذا الكوبون هو ${coupon.min_order_amount} ر.س` });
-      return;
-    }
-
-    let targetIds: any = [];
-    try {
-      targetIds = typeof coupon.target_ids === 'string' ? JSON.parse(coupon.target_ids || '[]') : (coupon.target_ids || []);
-    } catch {
-      targetIds = [];
-    }
-    if (Array.isArray(targetIds) && targetIds.length > 0 && Array.isArray(target_ids)) {
-      const hasMatch = target_ids.some((id: any) => targetIds.includes(String(id)));
-      if (!hasMatch) {
-        res.status(400).json({ success: false, error: 'هذا الكوبون لا ينطبق على المنتجات أو الباقات المحددة' });
-        return;
-      }
-    }
-
-    let discountAmount = 0;
-    if (coupon.discount_type === 'percentage') {
-      discountAmount = (orderAmount * parseFloat(coupon.discount_value)) / 100;
-      if (coupon.max_discount_amount && discountAmount > parseFloat(coupon.max_discount_amount)) {
-        discountAmount = parseFloat(coupon.max_discount_amount);
-      }
-    } else {
-      discountAmount = parseFloat(coupon.discount_value);
-    }
-
-    if (discountAmount > orderAmount) {
-      discountAmount = orderAmount;
-    }
-
-    const finalAmount = orderAmount - discountAmount;
+    const discountAmount = computeCouponDiscount(coupon, { type, amount: orderAmount, targetIds: target_ids });
 
     res.json({
       success: true,
@@ -325,10 +340,14 @@ export const validateCoupon = async (req: AuthRequest, res: Response): Promise<v
         discount_type: coupon.discount_type,
         discount_value: coupon.discount_value,
         discount_amount: discountAmount,
-        final_amount: finalAmount
+        final_amount: orderAmount - discountAmount
       }
     });
   } catch (error: any) {
+    if (error instanceof CouponRejectedError) {
+      res.status(error.status).json({ success: false, error: error.message });
+      return;
+    }
     console.error('Validate coupon error:', error);
     res.status(500).json({ success: false, error: 'فشل التحقق من الكوبون' });
   }

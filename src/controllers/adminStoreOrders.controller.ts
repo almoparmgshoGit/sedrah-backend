@@ -16,6 +16,13 @@ import {
   validateOrderItems,
   variantText,
 } from '../utils/storeOrders';
+import {
+  computeCouponDiscount,
+  CouponRejectedError,
+  findCouponByCode,
+  redeemCoupon,
+  releaseCoupon,
+} from './coupons.controller';
 
 // Only orders nobody has shipped yet can still change
 const EDITABLE_STATUSES = ['pending', 'processing'];
@@ -92,6 +99,66 @@ const buildLinesAndMoveStock = async (client: any, items: any[], previousLines: 
   return lines;
 };
 
+interface OrderCoupon {
+  couponId: string | null;
+  couponCode: string | null;
+  discount: number;
+}
+
+const NO_COUPON: OrderCoupon = { couponId: null, couponCode: null, discount: 0 };
+
+const couponError = (error: unknown): never => {
+  if (error instanceof CouponRejectedError) throw new OrderInputError(error.message);
+  throw error;
+};
+
+// A code the order does not hold yet: checked like the app checks it, then one use is counted
+const takeNewCoupon = async (client: any, code: string, subtotal: number, lines: OrderLine[]): Promise<OrderCoupon> => {
+  const coupon = await findCouponByCode(client, code);
+  if (!coupon) throw new OrderInputError('كوبون الخصم غير صالح أو منتهي الصلاحية');
+  let discount = 0;
+  try {
+    discount = computeCouponDiscount(coupon, { type: 'product', amount: subtotal, targetIds: lines.map((l) => l.product_id) });
+  } catch (error) {
+    couponError(error);
+  }
+  // Counted in the same transaction, so two orders cannot both take a coupon's last use
+  if (!(await redeemCoupon(client, coupon.id))) throw new OrderInputError('عذراً، لقد استنفد هذا الكوبون الحد الأقصى للاستخدام');
+  return { couponId: coupon.id, couponCode: coupon.code, discount };
+};
+
+/**
+ * The coupon of an edited order. The coupon it already holds stays without counting another use, even if it has
+ * since expired or run out, and its discount follows the new subtotal; a different code is checked as new and the
+ * old one gets its use back. requestedCode undefined keeps the order's coupon, empty removes it.
+ */
+const resolveEditedCoupon = async (
+  client: any,
+  current: any,
+  requestedCode: unknown,
+  subtotal: number,
+  lines: OrderLine[]
+): Promise<OrderCoupon> => {
+  const held = current.coupon_id ? String(current.coupon_code || '') : '';
+  const wanted = requestedCode === undefined ? held : String(requestedCode ?? '').trim().toUpperCase();
+
+  if (held && wanted === held.toUpperCase()) {
+    const couponRes = await client.query('SELECT * FROM coupons WHERE id = $1', [current.coupon_id]);
+    const coupon = couponRes.rows[0];
+    // A coupon deleted since keeps the amount it gave, never more than the new subtotal
+    if (!coupon) return { couponId: current.coupon_id, couponCode: held, discount: Math.min(Number(current.discount_amount) || 0, subtotal) };
+    try {
+      const discount = computeCouponDiscount(coupon, { type: 'product', amount: subtotal, targetIds: lines.map((l) => l.product_id), keepAvailability: true });
+      return { couponId: coupon.id, couponCode: held, discount };
+    } catch (error) {
+      return couponError(error);
+    }
+  }
+
+  if (current.coupon_id) await releaseCoupon(client, current.coupon_id);
+  return wanted ? takeNewCoupon(client, wanted, subtotal, lines) : NO_COUPON;
+};
+
 const insertLines = async (client: any, orderId: string, lines: OrderLine[]) => {
   for (const item of lines) {
     await client.query(
@@ -136,7 +203,7 @@ export const adminSearchStoreCustomers = async (req: AuthRequest, res: Response)
 
 /** An order an admin places for a customer, as the customer would from the app */
 export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { user_id, customer_name, customer_phone, customer_address, governorate_id, notes, items } = req.body || {};
+  const { user_id, customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code } = req.body || {};
   const invalid = validateOrderItems(items) || validateCustomer(req.body);
   if (invalid) {
     res.status(400).json({ error: invalid });
@@ -157,17 +224,21 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
     const lines = await buildLinesAndMoveStock(client, items);
     const subtotal = lines.reduce((sum, l) => sum + l.total_price, 0);
     const shippingFee = await calculateShippingFee(client, governorate_id);
+    const couponCode = coupon_code ? String(coupon_code).trim() : '';
+    const coupon = couponCode ? await takeNewCoupon(client, couponCode, subtotal, lines) : NO_COUPON;
     const orderNumber = generateOrderNumber();
 
     const orderRes = await client.query(
       `INSERT INTO store_orders
-       (id, order_number, user_id, customer_name, customer_phone, customer_address, governorate_id, subtotal, shipping_fee, total, status, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11)
+       (id, order_number, user_id, customer_name, customer_phone, customer_address, governorate_id, subtotal, shipping_fee, total, status, notes,
+        coupon_id, coupon_code, discount_amount)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11, $12, $13, $14)
        RETURNING id`,
       [
         generate16CharId(), orderNumber, userId,
         customer_name.trim(), customer_phone.trim(), customer_address.trim(),
-        governorate_id || null, subtotal, shippingFee, subtotal + shippingFee, notes ? String(notes).trim() || null : null,
+        governorate_id || null, subtotal, shippingFee, subtotal - coupon.discount + shippingFee, notes ? String(notes).trim() || null : null,
+        coupon.couponId, coupon.couponCode, coupon.discount,
       ]
     );
     const orderId = orderRes.rows[0].id;
@@ -178,11 +249,11 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
     await logAudit(
       actorEmail(req),
       'إنشاء طلب متجر',
-      `إنشاء الطلب #${orderNumber} للعميل ${order.customer_name} بإجمالي ${order.total}`,
+      `إنشاء الطلب #${orderNumber} للعميل ${order.customer_name} بإجمالي ${order.total}${coupon.couponCode ? ` (كوبون ${coupon.couponCode} بخصم ${coupon.discount})` : ''}`,
       req.ip,
       req.user?.email || 'المسؤول',
       null,
-      JSON.stringify({ orderId, orderNumber, total: order.total, items: lines })
+      JSON.stringify({ orderId, orderNumber, total: order.total, coupon_code: coupon.couponCode, discount_amount: coupon.discount, items: lines })
     );
 
     if (userId) {
@@ -215,7 +286,7 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
 /** Customer details and lines of an order that has not shipped yet */
 export const adminUpdateStoreOrder = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
-  const { customer_name, customer_phone, customer_address, governorate_id, notes, items } = req.body || {};
+  const { customer_name, customer_phone, customer_address, governorate_id, notes, items, coupon_code } = req.body || {};
   const invalid = validateOrderItems(items) || validateCustomer(req.body);
   if (invalid) {
     res.status(400).json({ error: invalid });
@@ -249,17 +320,20 @@ export const adminUpdateStoreOrder = async (req: AuthRequest, res: Response): Pr
     const shippingFee = String(nextGovernorate ?? '') === String(current.governorate_id ?? '')
       ? Number(current.shipping_fee) || 0
       : await calculateShippingFee(client, nextGovernorate);
+    const coupon = await resolveEditedCoupon(client, current, coupon_code, subtotal, lines);
 
     await client.query('DELETE FROM store_order_items WHERE order_id = $1', [id]);
     await insertLines(client, id, lines);
     await client.query(
       `UPDATE store_orders
        SET customer_name = $1, customer_phone = $2, customer_address = $3, governorate_id = $4,
-           notes = $5, subtotal = $6, shipping_fee = $7, total = $8, updated_at = NOW()
-       WHERE id = $9`,
+           notes = $5, subtotal = $6, shipping_fee = $7, total = $8,
+           coupon_id = $9, coupon_code = $10, discount_amount = $11, updated_at = NOW()
+       WHERE id = $12`,
       [
         customer_name.trim(), customer_phone.trim(), customer_address.trim(), nextGovernorate,
-        notes ? String(notes).trim() || null : null, subtotal, shippingFee, subtotal + shippingFee, id,
+        notes ? String(notes).trim() || null : null, subtotal, shippingFee, subtotal - coupon.discount + shippingFee,
+        coupon.couponId, coupon.couponCode, coupon.discount, id,
       ]
     );
     const order = await loadOrderWithItems(client, id);

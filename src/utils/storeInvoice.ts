@@ -103,8 +103,9 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
   const s = opts.scale;
   const px = (n: number) => `${Math.round(n * s * 10) / 10}px`;
   const money = (n: number, sign = '') => `${ltrSpan(`${sign}${Math.round(n).toLocaleString('en-US')}`)} ${esc(opts.currency)}`;
-  // Cairo stays legible at receipt sizes; heavy weights smudge on thermal paper, so text stays at 500-800
-  const font = `font-family:SdraInvoice,Cairo,Tahoma,Arial,sans-serif;`;
+  // The invoice has its own font (Tajawal), apart from the dashboard's Somar: its open letters stay
+  // legible at receipt sizes. Heavy weights smudge on thermal paper, so text stays at 500-800.
+  const font = `font-family:SdraInvoice,Tajawal,Tahoma,Arial,sans-serif;`;
   const fpx = (n: number) => px(n * 1.1);
   const { date, time } = formatDateParts(order.created_at);
   const pieces = order.items.reduce((sum, i) => sum + i.quantity, 0);
@@ -230,7 +231,7 @@ export const renderInvoicePrintHtml = async (order: InvoiceOrder): Promise<strin
 <meta charset="utf-8" />
 <title>فاتورة ${esc(invoiceNumber(order.order_number))}</title>
 <style>
-${face('200 1000', 'Cairo-Variable.ttf')}
+${face('500', 'Tajawal-Medium.ttf')}${face('600 700', 'Tajawal-Bold.ttf')}${face('800 900', 'Tajawal-ExtraBold.ttf')}
 /* "80mm auto" is not valid CSS and makes browsers fall back to A4/Letter. The dashboard replaces
    this height with the receipt's measured length before printing. */
 @page { size: 80mm 297mm; margin: 0; }
@@ -246,12 +247,12 @@ html, body { margin: 0; padding: 0; background: #fff; }
 
 export const renderInvoiceEmailHtml = (order: InvoiceOrder, currency: string, settings: Record<string, string>) => {
   const scale = 1.4;
-  const font = 'font-family:Cairo,Tahoma,Arial,sans-serif;';
+  const font = 'font-family:Tajawal,Tahoma,Arial,sans-serif;';
   const contact = [settings.support_phone ? `هاتف: ${ltrSpan(esc(settings.support_phone))}` : '', settings.support_email ? ltrSpan(esc(settings.support_email)) : '']
     .filter(Boolean)
     .join(' — ');
   return `<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&display=swap" rel="stylesheet" /></head>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800&display=swap" rel="stylesheet" /></head>
 <body style="margin:0;padding:0;background:#f3f3f3;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f3f3;direction:rtl;"><tr><td align="center" style="padding:24px 12px;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;">

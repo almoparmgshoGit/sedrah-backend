@@ -103,13 +103,15 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
   const s = opts.scale;
   const px = (n: number) => `${Math.round(n * s * 10) / 10}px`;
   const money = (n: number, sign = '') => `${ltrSpan(`${sign}${Math.round(n).toLocaleString('en-US')}`)} ${esc(opts.currency)}`;
-  const font = `font-family:Somar,Tahoma,Arial,sans-serif;`;
+  // Cairo stays legible at receipt sizes; heavy weights smudge on thermal paper, so text stays at 500-800
+  const font = `font-family:SdraInvoice,Cairo,Tahoma,Arial,sans-serif;`;
+  const fpx = (n: number) => px(n * 1.1);
   const { date, time } = formatDateParts(order.created_at);
   const pieces = order.items.reduce((sum, i) => sum + i.quantity, 0);
   const dashed = `<tr><td style="border-top:${px(1.5)} dashed #000;font-size:0;line-height:0;padding:0;">&nbsp;</td></tr>`;
   const gap = (h: number) => `<tr><td style="height:${px(h)};font-size:0;line-height:0;">&nbsp;</td></tr>`;
   const pill = (label: string, dark: boolean, size: number) =>
-    `<table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:0 auto;"><tr><td style="${font}background:${dark ? '#000' : '#e6e6e6'};color:${dark ? '#fff' : '#000'};font-size:${px(size)};font-weight:800;padding:${px(2)} ${px(22)} ${px(4)};border-radius:${px(8)};text-align:center;">${label}</td></tr></table>`;
+    `<table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:0 auto;"><tr><td style="${font}background:${dark ? '#000' : '#e6e6e6'};color:${dark ? '#fff' : '#000'};font-size:${fpx(size)};font-weight:700;padding:${px(2)} ${px(22)} ${px(4)};border-radius:${px(8)};text-align:center;">${label}</td></tr></table>`;
 
   const customerRows = [
     ['الاسم', esc(order.customer_name)],
@@ -119,27 +121,27 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
   ]
     .filter(([, v]) => v)
     .map(([l, v]) => `<tr>
-        <td style="${font}font-size:${px(11.5)};font-weight:600;width:${px(70)};vertical-align:top;padding:${px(1.5)} 0;">${esc(l)}</td>
-        <td style="${font}font-size:${px(11.5)};font-weight:700;width:${px(10)};vertical-align:top;text-align:center;padding:${px(1.5)} 0;">:</td>
-        <td style="${font}font-size:${px(11.5)};font-weight:700;vertical-align:top;padding:${px(1.5)} 0;">${v}</td>
+        <td style="${font}font-size:${fpx(11.5)};font-weight:500;width:${px(70)};vertical-align:top;padding:${px(1.5)} 0;">${esc(l)}</td>
+        <td style="${font}font-size:${fpx(11.5)};font-weight:600;width:${px(10)};vertical-align:top;text-align:center;padding:${px(1.5)} 0;">:</td>
+        <td style="${font}font-size:${fpx(11.5)};font-weight:700;vertical-align:top;padding:${px(1.5)} 0;">${v}</td>
       </tr>`)
     .join('');
 
-  const cell = (content: string, o: { w?: number; align?: string; color?: string; weight?: number; size?: number; bg?: string; first?: boolean; last?: boolean } = {}) =>
-    `<td style="${font}${o.w ? `width:${px(o.w)};` : ''}text-align:${o.align || 'right'};font-size:${px(o.size || 10)};font-weight:${o.weight || 700};color:${o.color || '#000'};padding:${px(4)} ${px(3)};vertical-align:middle;${o.bg ? `background:${o.bg};` : ''}${o.first ? `border-radius:0 ${px(6)} ${px(6)} 0;` : ''}${o.last ? `border-radius:${px(6)} 0 0 ${px(6)};` : ''}">${content}</td>`;
-  const W = { n: 14, price: 54, qty: 28, total: 58 };
+  const cell = (content: string, o: { w?: number; align?: string; color?: string; weight?: number; size?: number; bg?: string; first?: boolean; last?: boolean; nowrap?: boolean } = {}) =>
+    `<td style="${font}${o.w ? `width:${px(o.w)};` : ''}text-align:${o.align || 'right'};font-size:${fpx(o.size || 10)};${o.nowrap ? 'white-space:nowrap;' : ''}font-weight:${o.weight || 600};color:${o.color || '#000'};padding:${px(4)} ${px(3)};vertical-align:middle;${o.bg ? `background:${o.bg};` : ''}${o.first ? `border-radius:0 ${px(6)} ${px(6)} 0;` : ''}${o.last ? `border-radius:${px(6)} 0 0 ${px(6)};` : ''}">${content}</td>`;
+  const W = { n: 14, price: 56, qty: 30, total: 58 };
   const headRow = `<tr>
-      ${cell('#', { w: W.n, align: 'center', color: '#fff', bg: '#000', size: 9.5, first: true })}
-      ${cell('المنتج', { color: '#fff', bg: '#000', size: 9.5 })}
-      ${cell('سعر الوحدة', { w: W.price, align: 'center', color: '#fff', bg: '#000', size: 9.5 })}
-      ${cell('الكمية', { w: W.qty, align: 'center', color: '#fff', bg: '#000', size: 9.5 })}
-      ${cell('الإجمالي', { w: W.total, align: 'left', color: '#fff', bg: '#000', size: 9.5, last: true })}
+      ${cell('#', { w: W.n, align: 'center', color: '#fff', bg: '#000', size: 9, nowrap: true, first: true })}
+      ${cell('المنتج', { color: '#fff', bg: '#000', size: 9, nowrap: true })}
+      ${cell('سعر الوحدة', { w: W.price, align: 'center', color: '#fff', bg: '#000', size: 9, nowrap: true })}
+      ${cell('الكمية', { w: W.qty, align: 'center', color: '#fff', bg: '#000', size: 9, nowrap: true })}
+      ${cell('الإجمالي', { w: W.total, align: 'left', color: '#fff', bg: '#000', size: 9, nowrap: true, last: true })}
     </tr>`;
   const itemRows = order.items
     .map((item, idx) => {
       const bg = idx % 2 === 1 ? '#e6e6e6' : undefined;
       const variant = [item.color ? `اللون: ${esc(item.color)}` : '', item.size ? `المقاس: ${esc(item.size)}` : ''].filter(Boolean).join(' - ');
-      const product = `<div style="font-weight:800;font-size:${px(10.5)};line-height:1.35;">${esc(item.product_name)}</div>${variant ? `<div style="font-weight:600;font-size:${px(8.5)};color:#333;line-height:1.3;">${variant}</div>` : ''}`;
+      const product = `<div style="font-weight:700;font-size:${fpx(10.5)};line-height:1.35;">${esc(item.product_name)}</div>${variant ? `<div style="font-weight:600;font-size:${fpx(8.5)};color:#333;line-height:1.3;">${variant}</div>` : ''}`;
       return `<tr>
           ${cell(String(idx + 1), { w: W.n, align: 'center', bg, first: true })}
           ${cell(product, { bg })}
@@ -151,18 +153,18 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
     .join(`<tr><td colspan="5" style="height:${px(3)};font-size:0;line-height:0;">&nbsp;</td></tr>`);
 
   const totalRow = (label: string, value: string) => `<tr>
-      <td style="${font}font-size:${px(11.5)};font-weight:600;padding:${px(1)} ${px(4)};">${label}</td>
-      <td style="${font}font-size:${px(12.5)};font-weight:800;padding:${px(1)} ${px(4)};text-align:left;white-space:nowrap;">${value}</td>
+      <td style="${font}font-size:${fpx(11.5)};font-weight:600;padding:${px(1)} ${px(4)};">${label}</td>
+      <td style="${font}font-size:${fpx(12.5)};font-weight:700;padding:${px(1)} ${px(4)};text-align:left;white-space:nowrap;">${value}</td>
     </tr>`;
   const discountLabel = order.coupon_code ? `خصم كوبون (${esc(order.coupon_code)})` : 'خصم';
 
   // Printers draw the title over the box border; email clients get it inside the box
-  const notesTitle = `<span style="${font}display:inline-block;background:#e6e6e6;font-size:${px(11.5)};font-weight:800;padding:${px(1)} ${px(16)} ${px(3)};border-radius:${px(8)};">ملاحظات الطلب</span>`;
+  const notesTitle = `<span style="${font}display:inline-block;background:#e6e6e6;font-size:${fpx(11.5)};font-weight:700;padding:${px(1)} ${px(16)} ${px(3)};border-radius:${px(8)};">ملاحظات الطلب</span>`;
   const notes = order.notes
     ? `${gap(opts.mode === 'print' ? 14 : 10)}<tr><td>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:${px(1.5)} solid #000;border-radius:${px(8)};">
           <tr><td style="text-align:center;padding:0 ${px(8)};${opts.mode === 'print' ? `transform:translateY(-${px(11)});` : `padding-top:${px(6)};`}">${notesTitle}</td></tr>
-          <tr><td style="${font}text-align:center;font-size:${px(11)};font-weight:600;line-height:1.6;padding:${opts.mode === 'print' ? '0' : px(4)} ${px(10)} ${px(8)};">${esc(order.notes)}</td></tr>
+          <tr><td style="${font}text-align:center;font-size:${fpx(11)};font-weight:600;line-height:1.6;padding:${opts.mode === 'print' ? '0' : px(4)} ${px(10)} ${px(8)};">${esc(order.notes)}</td></tr>
         </table>
       </td></tr>`
     : '';
@@ -170,16 +172,16 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${font}color:#000;direction:rtl;border-collapse:separate;">
     <tr><td style="text-align:center;"><img src="${opts.logoSrc}" alt="سدرة" width="${Math.round(118 * s)}" style="width:${px(118)};height:auto;display:inline-block;border:0;" /></td></tr>
     ${gap(4)}
-    <tr><td style="${font}text-align:center;font-size:${px(22)};font-weight:900;line-height:1.3;">متجر سـدرة</td></tr>
+    <tr><td style="${font}text-align:center;font-size:${fpx(22)};font-weight:800;line-height:1.3;">متجر سـدرة</td></tr>
     ${gap(6)}
     <tr><td>${pill('فاتورة', true, 15)}</td></tr>
     ${gap(7)}
-    <tr><td style="${font}text-align:center;font-size:${px(11)};"><span style="font-weight:600;">رقم الفاتورة:</span> <span style="font-weight:800;direction:ltr;unicode-bidi:embed;">${esc(invoiceNumber(order.order_number))}</span></td></tr>
+    <tr><td style="${font}text-align:center;font-size:${fpx(11)};"><span style="font-weight:500;">رقم الفاتورة:</span> <span style="font-weight:700;direction:ltr;unicode-bidi:embed;">${esc(invoiceNumber(order.order_number))}</span></td></tr>
     ${gap(4)}
-    <tr><td style="${font}text-align:center;font-size:${px(10.5)};">
-      <span style="font-weight:600;">التاريخ:</span> <span style="font-weight:800;direction:ltr;unicode-bidi:embed;">${date}</span>
+    <tr><td style="${font}text-align:center;font-size:${fpx(10.5)};">
+      <span style="font-weight:500;">التاريخ:</span> <span style="font-weight:700;direction:ltr;unicode-bidi:embed;">${date}</span>
       <span style="display:inline-block;border-right:${px(1.5)} solid #000;height:${px(13)};vertical-align:middle;margin:0 ${px(9)};"></span>
-      <span style="font-weight:600;">الوقت:</span> <span style="font-weight:800;">${time}</span>
+      <span style="font-weight:500;">الوقت:</span> <span style="font-weight:700;">${time}</span>
     </td></tr>
     ${gap(8)}${dashed}${gap(8)}
     <tr><td>${pill('بيانات العميل', false, 11.5)}</td></tr>
@@ -196,15 +198,15 @@ const renderReceipt = (order: InvoiceOrder, opts: { mode: InvoiceMode; logoSrc: 
     ${gap(6)}
     <tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#000;border-radius:${px(8)};">
       <tr>
-        <td style="${font}color:#fff;font-size:${px(14)};font-weight:900;padding:${px(5)} ${px(10)} ${px(7)};">الإجمالي المستحق</td>
-        <td style="${font}color:#fff;font-size:${px(16.5)};font-weight:900;padding:${px(5)} ${px(10)} ${px(7)};text-align:left;white-space:nowrap;">${money(order.total)}</td>
+        <td style="${font}color:#fff;font-size:${fpx(14)};font-weight:800;padding:${px(5)} ${px(10)} ${px(7)};">الإجمالي المستحق</td>
+        <td style="${font}color:#fff;font-size:${fpx(16.5)};font-weight:800;padding:${px(5)} ${px(10)} ${px(7)};text-align:left;white-space:nowrap;">${money(order.total)}</td>
       </tr>
     </table></td></tr>
     ${notes}
     ${gap(12)}
     <tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
       <td style="width:22%;"><div style="border-top:${px(1.5)} solid #000;"></div></td>
-      <td style="${font}text-align:center;font-size:${px(12.5)};font-weight:800;white-space:nowrap;padding:0 ${px(8)};">شكراً لتسوقك من متجر سدرة</td>
+      <td style="${font}text-align:center;font-size:${fpx(12.5)};font-weight:700;white-space:nowrap;padding:0 ${px(8)};">شكراً لتسوقك من متجر سدرة</td>
       <td style="width:22%;"><div style="border-top:${px(1.5)} solid #000;"></div></td>
     </tr></table></td></tr>
   </table>`;
@@ -220,15 +222,15 @@ export const renderInvoicePrintHtml = async (order: InvoiceOrder): Promise<strin
   const { currency } = await getCurrency();
   const logo = readLogo();
   const logoSrc = logo ? `data:image/png;base64,${logo.toString('base64')}` : '';
-  const face = (weight: number, file: string) =>
-    `@font-face{font-family:'Somar';src:url('/fonts/ArbFONTS-Somar-${file}.otf') format('opentype');font-weight:${weight};size-adjust:118%;}`;
+  const face = (weight: string, file: string) =>
+    `@font-face{font-family:'SdraInvoice';src:url('/fonts/${file}') format('truetype');font-weight:${weight};}`;
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
 <title>فاتورة ${esc(invoiceNumber(order.order_number))}</title>
 <style>
-${face(600, 'SemiBold')}${face(700, 'Bold')}${face(800, 'ExtraBold')}${face(900, 'Black')}
+${face('200 1000', 'Cairo-Variable.ttf')}
 @page { size: 80mm auto; margin: 0; }
 html, body { margin: 0; padding: 0; background: #fff; }
 * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-sizing: border-box; }
@@ -242,12 +244,12 @@ html, body { margin: 0; padding: 0; background: #fff; }
 
 export const renderInvoiceEmailHtml = (order: InvoiceOrder, currency: string, settings: Record<string, string>) => {
   const scale = 1.4;
-  const font = 'font-family:Tahoma,Arial,sans-serif;';
+  const font = 'font-family:Cairo,Tahoma,Arial,sans-serif;';
   const contact = [settings.support_phone ? `هاتف: ${ltrSpan(esc(settings.support_phone))}` : '', settings.support_email ? ltrSpan(esc(settings.support_email)) : '']
     .filter(Boolean)
     .join(' — ');
   return `<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&display=swap" rel="stylesheet" /></head>
 <body style="margin:0;padding:0;background:#f3f3f3;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f3f3;direction:rtl;"><tr><td align="center" style="padding:24px 12px;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:440px;">

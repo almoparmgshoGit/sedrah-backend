@@ -231,7 +231,9 @@ export const renderInvoicePrintHtml = async (order: InvoiceOrder): Promise<strin
 <title>فاتورة ${esc(invoiceNumber(order.order_number))}</title>
 <style>
 ${face('200 1000', 'Cairo-Variable.ttf')}
-@page { size: 80mm auto; margin: 0; }
+/* "80mm auto" is not valid CSS and makes browsers fall back to A4/Letter. The dashboard replaces
+   this height with the receipt's measured length before printing. */
+@page { size: 80mm 297mm; margin: 0; }
 html, body { margin: 0; padding: 0; background: #fff; }
 * { -webkit-print-color-adjust: exact; print-color-adjust: exact; box-sizing: border-box; }
 .receipt { width: 72mm; margin: 0 auto; padding: 4mm 0 8mm; }

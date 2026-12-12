@@ -7,6 +7,7 @@ import { generate16CharId } from '../utils/formatId';
 import { logAudit } from '../utils/auditLogger';
 import { createAndSendNotification } from '../utils/notificationHelper';
 import { applyVariantStockChange } from '../utils/productStock';
+import { ORDER_RETURNS_SQL } from '../utils/storeReturns';
 import {
   calculateShippingFee,
   generateOrderNumber,
@@ -188,7 +189,8 @@ const insertLines = async (client: any, orderId: string, lines: OrderLine[]) => 
 
 const loadOrderWithItems = async (client: any, id: string) => {
   const res = await client.query(
-    `SELECT o.*, (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items
+    `SELECT o.*, (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items,
+            ${ORDER_RETURNS_SQL('o')} as returns
      FROM store_orders o WHERE o.id = $1`,
     [id]
   );

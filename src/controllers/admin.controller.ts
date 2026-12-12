@@ -18,6 +18,7 @@ import { companyReadySql } from '../utils/companyReadiness';
 import { companyActiveSql } from '../utils/companySuspension';
 import { resolveAdminAlerts } from '../utils/adminAlerts';
 import { applyVariantStockChange, normalizeProductStock, parseProductRow } from '../utils/productStock';
+import { ORDER_RETURNS_SQL } from '../utils/storeReturns';
 import { ownerConflict, afterOwnerChange } from '../utils/companyOwner';
 
 const STAFF_ROLES = ['admin', 'super_admin', 'support', 'moderator', 'owner'];
@@ -151,7 +152,8 @@ export const getUserDetails = async (req: AuthRequest, res: Response): Promise<v
     // Fetch user store orders
     const storeOrdersRes = await pool.query(`
       SELECT o.*,
-              (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items
+              (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items,
+              ${ORDER_RETURNS_SQL('o')} as returns
       FROM store_orders o
       WHERE o.user_id = $1
       ORDER BY o.created_at DESC
@@ -2037,7 +2039,8 @@ export const adminGetOrders = async (_req: AuthRequest, res: Response): Promise<
   try {
     const result = await pool.query(
       `SELECT o.*,
-              (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items
+              (SELECT JSON_AGG(i.*) FROM store_order_items i WHERE i.order_id = o.id) as items,
+              ${ORDER_RETURNS_SQL('o')} as returns
        FROM store_orders o
        ORDER BY o.created_at DESC`
     );

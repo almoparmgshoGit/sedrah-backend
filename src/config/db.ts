@@ -913,6 +913,37 @@ export const initDB = async () => {
       ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00;
     `);
 
+    // Returns of shipped or delivered store orders. The order number and lines are copied, so a
+    // return stays readable after its order is deleted.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS store_returns (
+        id VARCHAR(16) PRIMARY KEY,
+        return_number VARCHAR(50) UNIQUE NOT NULL,
+        order_id VARCHAR(16) REFERENCES store_orders(id) ON DELETE SET NULL,
+        order_number VARCHAR(50) NOT NULL,
+        customer_name VARCHAR(255),
+        restocked BOOLEAN NOT NULL DEFAULT FALSE,
+        reason TEXT,
+        total_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+        created_by VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS store_return_items (
+        id VARCHAR(16) PRIMARY KEY,
+        return_id VARCHAR(16) REFERENCES store_returns(id) ON DELETE CASCADE,
+        order_item_id VARCHAR(16) REFERENCES store_order_items(id) ON DELETE SET NULL,
+        product_id VARCHAR(16) REFERENCES store_products(id) ON DELETE SET NULL,
+        product_name VARCHAR(255) NOT NULL,
+        size TEXT,
+        color TEXT,
+        price DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+        quantity INT NOT NULL,
+        total_price DECIMAL(10, 2) NOT NULL DEFAULT 0.00
+      );
+      CREATE INDEX IF NOT EXISTS idx_store_returns_order ON store_returns(order_id);
+      CREATE INDEX IF NOT EXISTS idx_store_return_items_return ON store_return_items(return_id);
+    `);
+
     // Seed default store categories if empty
     const catCountRes = await pool.query('SELECT COUNT(*) FROM store_categories');
     if (parseInt(catCountRes.rows[0].count, 10) === 0) {

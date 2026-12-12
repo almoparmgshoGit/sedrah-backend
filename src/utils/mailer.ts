@@ -70,12 +70,15 @@ export async function sendPlatformEmail({
   variables = {},
   fallbackSubject,
   fallbackHtml,
+  attachments,
 }: {
   to: string;
   templateKey?: 'verification' | 'reset' | 'welcome' | string;
   variables?: EmailVariables;
   fallbackSubject?: string;
   fallbackHtml?: string;
+  /** Files sent with the email; give an inline image a cid to show it in the html as src="cid:…" */
+  attachments?: { filename: string; content: Buffer; cid?: string }[];
 }): Promise<boolean> {
   try {
     const settings = await getSmtpSettings();
@@ -138,6 +141,7 @@ export async function sendPlatformEmail({
       to,
       subject: finalSubject,
       html: finalHtml,
+      attachments,
     });
 
     return true;

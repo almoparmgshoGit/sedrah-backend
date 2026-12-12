@@ -3,6 +3,7 @@ import { pool } from '../config/db';
 import { generate16CharId } from '../utils/formatId';
 import { createAndSendNotification } from '../utils/notificationHelper';
 import { createAdminAlert } from '../utils/adminAlerts';
+import { emailInvoiceInBackground } from '../utils/storeInvoice';
 import { applyVariantStockChange, parseProductRow } from '../utils/productStock';
 import {
   calculateShippingFee,
@@ -265,6 +266,9 @@ export const createOrder = async (req: any, res: Response) => {
         data: { type: 'order_created', orderNumber, orderId: createdOrder.id },
       });
     }
+
+    // The customer gets the invoice by email (when SMTP is on), without delaying the answer
+    emailInvoiceInBackground(createdOrder.id);
 
     await createAdminAlert({
       type: 'store_order',

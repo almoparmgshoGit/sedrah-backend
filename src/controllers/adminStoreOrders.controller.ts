@@ -8,6 +8,7 @@ import { logAudit } from '../utils/auditLogger';
 import { createAndSendNotification } from '../utils/notificationHelper';
 import { applyVariantStockChange } from '../utils/productStock';
 import { ORDER_RETURNS_SQL } from '../utils/storeReturns';
+import { emailInvoiceInBackground } from '../utils/storeInvoice';
 import {
   calculateShippingFee,
   generateOrderNumber,
@@ -291,6 +292,8 @@ export const adminCreateStoreOrder = async (req: AuthRequest, res: Response): Pr
         data: { type: 'order_created', orderNumber, orderId },
       });
     }
+
+    emailInvoiceInBackground(orderId);
 
     res.status(201).json({ success: true, message: 'تم إنشاء الطلب بنجاح', data: order });
   } catch (error) {

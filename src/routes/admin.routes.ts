@@ -60,6 +60,7 @@ import { authenticate, authorize, idempotencyMiddleware } from '../middlewares/s
 import { requireModulePermission } from '../middlewares/permission.middleware';
 import { adminSearchStoreCustomers, adminCreateStoreOrder, adminUpdateStoreOrder } from '../controllers/adminStoreOrders.controller';
 import { adminCreateStoreReturn, adminGetStoreReturns } from '../controllers/storeReturns.controller';
+import { adminEmailStoreInvoice, adminGetStoreInvoice } from '../controllers/storeInvoices.controller';
 import { deleteBookingByAdmin, deleteStoreOrderByAdmin, deleteCompanyByAdmin, deleteCityByAdmin, deleteCompanyRequestByAdmin, deleteAuditLogByAdmin } from '../controllers/adminDeletes.controller';
 import { listAdminAlerts, getAdminAlertsSummary, markAdminAlertRead, markAllAdminAlertsRead, getMyAlertPrefs, updateMyAlertPrefs, listAlertRecipients, saveAlertRecipients } from '../controllers/adminAlerts.controller';
 
@@ -172,5 +173,7 @@ router.patch('/store/orders/:id/status', idempotencyMiddleware, requireModulePer
 router.delete('/store/orders/:id', idempotencyMiddleware, requireModulePermission('store'), deleteStoreOrderByAdmin);
 router.post('/store/orders/:id/returns', idempotencyMiddleware, requireModulePermission('store'), adminCreateStoreReturn);
 router.get('/store/returns', requireModulePermission('store'), adminGetStoreReturns);
+router.get('/store/orders/:id/invoice', requireModulePermission('store'), adminGetStoreInvoice);
+router.post('/store/orders/:id/invoice/email', idempotencyMiddleware, requireModulePermission('store'), adminEmailStoreInvoice);
 
 export default router;

@@ -976,6 +976,84 @@ export const updateMyProfile = async (req: AuthRequest, res: Response): Promise<
   }
 };
 
+// Signs in (or creates) the account for an email a provider has already verified, and answers with a token pair.
+// Shared by Google and Apple so both treat accounts, permissions and sessions the same way.
+const completeSocialSignIn = async (
+  req: Request,
+  res: Response,
+  { email, name, providerLabel }: { email: string; name?: string | null; providerLabel: string }
+): Promise<void> => {
+  let userResult = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+  let user: any;
+  let isNewUser = false;
+
+  if (userResult.rows.length === 0) {
+    isNewUser = true;
+    const randomPasswordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
+    const newUserId = generate16CharId();
+    const insertRes = await pool.query(
+      `INSERT INTO users (id, name, email, password_hash, role, balance, is_verified)
+       VALUES ($1, $2, $3, $4, 'user', 0.00, true)
+       RETURNING id, name, email, phone, role, balance`,
+      [newUserId, name || email.split('@')[0], email, randomPasswordHash]
+    );
+    user = insertRes.rows[0];
+
+    await pool.query(
+      `UPDATE companies SET user_id = $1, pending_owner_email = NULL WHERE LOWER(pending_owner_email) = LOWER($2)`,
+      [user.id, email]
+    );
+  } else {
+    user = userResult.rows[0];
+
+    // The provider proved the email. A password set on a never-verified account may be someone else's, so it is replaced.
+    if (user.is_verified === false) {
+      const randomPasswordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
+      await pool.query(
+        'UPDATE users SET is_verified = true, password_hash = $1, otp_code = NULL, otp_expires_at = NULL WHERE id = $2',
+        [randomPasswordHash, user.id]
+      );
+    }
+  }
+
+  // Resolve permissions (direct + permission group)
+  let permissions: string[] = [];
+  try {
+    const userPerms = safeParseArray(user.permissions);
+    permissions = [...userPerms];
+
+    if (user.permission_group_id) {
+      const groupRes = await pool.query('SELECT permissions FROM permission_groups WHERE id = $1', [String(user.permission_group_id)]);
+      if (groupRes.rows.length > 0) {
+        const groupPerms = safeParseArray(groupRes.rows[0].permissions);
+        permissions = Array.from(new Set([...permissions, ...groupPerms]));
+      }
+    }
+  } catch (e) {
+    permissions = [];
+  }
+
+  const clientType = (user.role === 'admin' || user.role === 'super_admin') ? 'admin' : (user.role === 'owner' ? 'company' : 'customer');
+  const { accessToken, refreshToken } = await issueTokenPair({ ...user, permissions }, clientType, req.headers['user-agent'], req.ip);
+
+  res.json({
+    message: `تم تسجيل الدخول بواسطة ${providerLabel} بنجاح`,
+    isNewUser,
+    token: accessToken,
+    accessToken,
+    refreshToken,
+    user: {
+      id: formatUserId(user.id),
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      role: user.role,
+      permissions,
+      balance: parseFloat(user.balance || 0),
+    },
+  });
+};
+
 export const googleLogin = async (req: Request, res: Response): Promise<void> => {
   try {
     const settingsRes = await pool.query('SELECT value FROM settings WHERE key = $1', ['google_login_enabled']);
@@ -1007,78 +1085,82 @@ export const googleLogin = async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    let userResult = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
-    let user: any;
-    let isNewUser = false;
-
-    if (userResult.rows.length === 0) {
-      isNewUser = true;
-      const randomPasswordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
-      const newUserId = generate16CharId();
-      const insertRes = await pool.query(
-        `INSERT INTO users (id, name, email, password_hash, role, balance, is_verified)
-         VALUES ($1, $2, $3, $4, 'user', 0.00, true)
-         RETURNING id, name, email, phone, role, balance`,
-        [newUserId, name || email.split('@')[0], email, randomPasswordHash]
-      );
-      user = insertRes.rows[0];
-
-      await pool.query(
-        `UPDATE companies SET user_id = $1, pending_owner_email = NULL WHERE LOWER(pending_owner_email) = LOWER($2)`,
-        [user.id, email]
-      );
-    } else {
-      user = userResult.rows[0];
-
-      // Google proved the email. A password set on a never-verified account may be someone else's, so it is replaced.
-      if (user.is_verified === false) {
-        const randomPasswordHash = await argon2.hash(crypto.randomBytes(32).toString('hex'));
-        await pool.query(
-          'UPDATE users SET is_verified = true, password_hash = $1, otp_code = NULL, otp_expires_at = NULL WHERE id = $2',
-          [randomPasswordHash, user.id]
-        );
-      }
-    }
-
-    // Resolve permissions (direct + permission group)
-    let permissions: string[] = [];
-    try {
-      const userPerms = safeParseArray(user.permissions);
-      permissions = [...userPerms];
-
-      if (user.permission_group_id) {
-        const groupRes = await pool.query('SELECT permissions FROM permission_groups WHERE id = $1', [String(user.permission_group_id)]);
-        if (groupRes.rows.length > 0) {
-          const groupPerms = safeParseArray(groupRes.rows[0].permissions);
-          permissions = Array.from(new Set([...permissions, ...groupPerms]));
-        }
-      }
-    } catch (e) {
-      permissions = [];
-    }
-
-    const clientType = (user.role === 'admin' || user.role === 'super_admin') ? 'admin' : (user.role === 'owner' ? 'company' : 'customer');
-    const { accessToken, refreshToken } = await issueTokenPair({ ...user, permissions }, clientType, req.headers['user-agent'], req.ip);
-
-    res.json({
-      message: 'تم تسجيل الدخول بواسطة جوجل بنجاح',
-      isNewUser,
-      token: accessToken,
-      accessToken,
-      refreshToken,
-      user: {
-        id: formatUserId(user.id),
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        permissions,
-        balance: parseFloat(user.balance || 0),
-      },
-    });
+    await completeSocialSignIn(req, res, { email, name, providerLabel: 'جوجل' });
   } catch (error: any) {
     console.error('Google login error:', error);
     res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الدخول بواسطة جوجل' });
+  }
+};
+
+// Sign in with Apple public keys, cached for six hours and refreshed when a token names an unknown key
+let appleKeysCache: { keys: any[]; fetchedAt: number } | null = null;
+
+const getApplePublicKey = async (kid: string): Promise<crypto.KeyObject | null> => {
+  const isFresh = appleKeysCache && Date.now() - appleKeysCache.fetchedAt < 6 * 60 * 60 * 1000;
+  let jwk = isFresh ? appleKeysCache!.keys.find(key => key.kid === kid) : undefined;
+  if (!jwk) {
+    const keysRes = await fetch('https://appleid.apple.com/auth/keys');
+    if (!keysRes.ok) throw new Error(`Apple keys request failed with ${keysRes.status}`);
+    const body: any = await keysRes.json();
+    appleKeysCache = { keys: Array.isArray(body?.keys) ? body.keys : [], fetchedAt: Date.now() };
+    jwk = appleKeysCache.keys.find(key => key.kid === kid);
+  }
+  return jwk ? crypto.createPublicKey({ key: jwk, format: 'jwk' }) : null;
+};
+
+// Returns the token claims only when Apple signed it for one of our bundle IDs
+const verifyAppleIdentityToken = async (identityToken: string): Promise<any | null> => {
+  const decoded: any = jwt.decode(identityToken, { complete: true });
+  const kid = decoded?.header?.kid;
+  if (!kid) return null;
+  const publicKey = await getApplePublicKey(kid);
+  if (!publicKey) return null;
+  try {
+    return jwt.verify(identityToken, publicKey, {
+      algorithms: ['RS256'],
+      issuer: 'https://appleid.apple.com',
+      audience: env.APPLE_BUNDLE_IDS as [string, ...string[]],
+    });
+  } catch {
+    return null;
+  }
+};
+
+export const appleLogin = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const settingsRes = await pool.query('SELECT value FROM settings WHERE key = $1', ['apple_login_enabled']);
+    const appleEnabled = settingsRes.rows.length > 0 ? settingsRes.rows[0].value === 'true' : false;
+
+    if (!appleEnabled) {
+      res.status(403).json({ error: 'تسجيل الدخول بواسطة أبل معطل حالياً من قبل الإدارة' });
+      return;
+    }
+
+    const { identityToken, fullName } = req.body || {};
+    if (!identityToken || typeof identityToken !== 'string') {
+      res.status(400).json({ error: 'رمز أبل مطلوب لتسجيل الدخول، يرجى تحديث التطبيق' });
+      return;
+    }
+
+    // Identity comes only from the signed token. Apple's private relay addresses are verified emails too.
+    const applePayload = await verifyAppleIdentityToken(identityToken);
+    const email = typeof applePayload?.email === 'string' ? applePayload.email.toLowerCase() : null;
+    if (!email || String(applePayload.email_verified) !== 'true') {
+      res.status(401).json({ error: 'تعذر التحقق من حساب أبل' });
+      return;
+    }
+
+    // Apple sends the name to the app only on the first sign-in, so the app passes it along
+    const name = [fullName?.givenName, fullName?.familyName]
+      .filter(part => typeof part === 'string' && part.trim())
+      .map(part => String(part).trim())
+      .join(' ')
+      .slice(0, 100) || null;
+
+    await completeSocialSignIn(req, res, { email, name, providerLabel: 'أبل' });
+  } catch (error: any) {
+    console.error('Apple login error:', error);
+    res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الدخول بواسطة أبل' });
   }
 };
 

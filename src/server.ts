@@ -13,7 +13,7 @@ import { globalLimiter, authLimiter, loginLimiter, sessionLimiter, passwordReset
 import { getGrantedPermissions, canAccessModule } from './middlewares/permission.middleware';
 import { registerSchema, loginSchema, updateProfileSchema, sendOtpSchema, verifyOtpSchema, forgotPasswordSchema, resetPasswordSchema, companyRequestSchema, companyRequestDocumentSchema } from './validators/auth.validator';
 import { createCompanyRequest, getMyCompanyRequest, resubmitMyCompanyRequestDocument } from './controllers/companyRequests.controller';
-import { register, login, sendOtp, verifyOtp, forgotPassword, resetPassword, getUserProfile, updateUserProfile, getCurrentUser, updateMyProfile, getProfileStatus, googleLogin, deleteMyAccount, generateGuestToken, handleRefreshToken, logoutUser } from './controllers/auth.controller';
+import { register, login, sendOtp, verifyOtp, forgotPassword, resetPassword, getUserProfile, updateUserProfile, getCurrentUser, updateMyProfile, getProfileStatus, googleLogin, appleLogin, deleteMyAccount, generateGuestToken, handleRefreshToken, logoutUser } from './controllers/auth.controller';
 import { getPublicSettings } from './controllers/admin.controller';
 import citiesRouter from './routes/cities.routes';
 import companyWorkspaceRouter from './routes/company.routes';
@@ -398,6 +398,7 @@ app.post('/api/auth/login', loginLimiter, validate(loginSchema), login);
 app.post('/api/auth/forgot-password', passwordResetLimiter, validate(forgotPasswordSchema), forgotPassword);
 app.post('/api/auth/reset-password', passwordResetLimiter, validate(resetPasswordSchema), resetPassword);
 app.post('/api/auth/google', loginLimiter, googleLogin);
+app.post('/api/auth/apple', loginLimiter, appleLogin);
 app.post('/api/auth/guest-token', sessionLimiter, generateGuestToken);
 app.post('/api/auth/refresh-token', sessionLimiter, handleRefreshToken);
 // Logout is proven by the refresh token itself, so it works even after the access token has expired

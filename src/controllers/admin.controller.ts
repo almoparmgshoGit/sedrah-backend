@@ -1422,6 +1422,10 @@ const ALLOWED_SETTING_KEYS = new Set([
   'fixed_commission_amount', 'platform_commission_fee',
   'smtp_enabled', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_pass', 'smtp_secure', 'smtp_from_email', 'smtp_from_name', 'smtp_reply_to',
   'google_login_enabled', 'google_client_id_web', 'google_client_id_android', 'google_client_id_ios', 'google_redirect_uri',
+  'apple_login_enabled',
+  'app_ota_enabled', 'app_ota_apply',
+  'customer_app_min_version', 'customer_app_store_url_ios', 'customer_app_store_url_android',
+  'company_app_min_version', 'company_app_store_url_ios', 'company_app_store_url_android',
   'privacy_policy_title', 'privacy_policy_content', 'privacy_policy_status', 'packages_disclaimer_note',
   'about_us_content', 'terms_content', 'support_whatsapp_hours', 'support_email_note',
   'profile_required_fields', 'profile_completion_enforced', 'auth_require_email_verification', 'auth_password_min_length',
@@ -1628,6 +1632,11 @@ export const testSmtpConnection = async (req: AuthRequest, res: Response): Promi
 const PUBLIC_SETTING_KEYS = [
   'platform_name', 'currency', 'support_email', 'support_phone', 'whatsapp_number', 'website_url', 'company_address',
   'google_login_enabled', 'google_client_id_web', 'google_client_id_android', 'google_client_id_ios',
+  'apple_login_enabled',
+  // App updates: over the air (app_ota_*) and the oldest store version each app still allows
+  'app_ota_enabled', 'app_ota_apply',
+  'customer_app_min_version', 'customer_app_store_url_ios', 'customer_app_store_url_android',
+  'company_app_min_version', 'company_app_store_url_ios', 'company_app_store_url_android',
   'privacy_policy_title', 'privacy_policy_content', 'privacy_policy_status', 'packages_disclaimer_note',
   'about_us_content', 'terms_content', 'support_whatsapp_hours', 'support_email_note',
   'profile_required_fields', 'profile_completion_enforced', 'auth_require_email_verification', 'auth_password_min_length',

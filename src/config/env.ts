@@ -20,6 +20,9 @@ const envSchema = z.object({
   // Which proxies may set X-Forwarded-For. The default trusts only private and loopback addresses (nginx on the same host or network).
   TRUST_PROXY: z.string().default('loopback, linklocal, uniquelocal'),
   // Local time zone of the platform: decides when an appointment day has ended
+  // Bundle IDs whose Sign in with Apple tokens are accepted (the identity token audience)
+  APPLE_BUNDLE_IDS: z.string().default('com.sedrah.app,com.sedrah.company')
+    .transform(val => val.split(',').map(id => id.trim()).filter(Boolean)),
   APP_TIMEZONE: z.string().default('Africa/Cairo').refine((tz) => {
     try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
   }, 'APP_TIMEZONE must be a valid IANA time zone such as Africa/Cairo'),
